@@ -12,13 +12,13 @@ use OCP\IRequest;
 use OCP\IURLGenerator;
 
 /**
- * Helper for OCS controllers that paginate a list of results via a limit/offset
- * pair and need to tell the caller whether more results might exist beyond the
- * current page, without the backing query natively reporting a total count.
+ * Helper for OCS controllers that paginate a limit/offset list and need to report
+ * whether more results exist, without the query providing a total count.
  */
 trait PaginationTrait {
 	private IURLGenerator $urlGenerator;
-	private IRequest $request;
+	/** @var IRequest $request */
+	protected $request;
 
 	/**
 	 * @param array $items The page of results as returned for $limit
@@ -29,36 +29,54 @@ trait PaginationTrait {
 	}
 
 	/**
-	 * Builds a `Link: <url>; rel="next"` response header value pointing at the
-	 * next page of the current request.
+	 * @param array|bool $items The page of results, or an already-known "has more" bool
+	 *                          when the caller has a more authoritative source than the
+	 *                          item count (e.g. a search backend)
+	 */
+	private function hasMore(array|bool $items, ?int $limit): bool {
+		return is_bool($items) ? $items : $this->hasMoreResults($items, $limit);
+	}
+
+	/**
+	 * Builds the `headers` for a DataResponse: a `Link: <url>; rel="next"` header if
+	 * there's a next page, or an empty array otherwise.
 	 *
 	 * @param array<string, mixed> $params Query parameters for the next page, e.g. the incremented offset
+	 * @return array{Link?: string}
 	 */
-	protected function buildOffsetNextPageLinkHeader(array $params, int $limit, int $offset): string {
+	protected function buildOffsetNextPageLinkHeader(array|bool $items, array $params, ?int $limit, int $offset): array {
+		if (!$this->hasMore($items, $limit)) {
+			return [];
+		}
+
 		$params = array_merge($params, [
 			'limit' => $limit,
 			'offset' => $offset + $limit,
 		]);
 		$path = (string)parse_url($this->request->getRequestUri(), PHP_URL_PATH);
 		$url = $this->urlGenerator->getAbsoluteURL($path) . '?' . http_build_query($params);
-		return '<' . $url . '>; rel="next"';
+		return ['Link' => '<' . $url . '>; rel="next"'];
 	}
 
 	/**
-	 * Builds a `Link: <url>; rel="next"` response header value pointing at the
-	 * next page of the current request, using keyset (seek) pagination instead
-	 * of an offset.
+	 * Same as buildOffsetNextPageLinkHeader(), but using keyset (seek) pagination
+	 * instead of an offset.
 	 *
 	 * @param array<string, mixed> $params Query parameters for the next page
-	 * @param int|string $lastId Id of the last entity of the current page
+	 * @param int|string|null $lastId Id of the last entity of the current page
+	 * @return array{Link?: string}
 	 */
-	protected function buildCursorNextPageLinkHeader(array $params, int $limit, int|string $lastId): string {
+	protected function buildCursorNextPageLinkHeader(array|bool $items, array $params, ?int $limit, int|string|null $lastId): array {
+		if ($lastId === null || !$this->hasMore($items, $limit)) {
+			return [];
+		}
+
 		$params = array_merge($params, [
 			'limit' => $limit,
 			'lastId' => $lastId,
 		]);
 		$path = (string)parse_url($this->request->getRequestUri(), PHP_URL_PATH);
 		$url = $this->urlGenerator->getAbsoluteURL($path) . '?' . http_build_query($params);
-		return '<' . $url . '>; rel="next"';
+		return ['Link' => '<' . $url . '>; rel="next"'];
 	}
 }
